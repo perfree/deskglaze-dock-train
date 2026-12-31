@@ -1,13 +1,14 @@
 # Dock 小火车 · Dock Train
 
-一列复古玩具蒸汽火车沿 [DeskGlaze](https://github.com/perfree/deskglaze) 的 Dock 边缘往返。列车到达轨道两端时减速停稳，整列掉头后由车头牵引返程。移动鼠标靠近车头，它会多喷一股白汽。
+一列复古玩具蒸汽火车沿 [DeskGlaze](https://github.com/perfree/deskglaze) 的 Dock 外围绕圈。车头带着车厢依次过弯，车轮沿轨道转动。移动鼠标靠近车头，它会多喷一股白汽。
 
 ![Dock 小火车概念预览 / Dock Train concept preview](preview.jpg)
 
 ## 安装和使用
 
-需要支持插件 API 9 的 DeskGlaze。下载 [Releases](https://github.com/perfree/deskglaze-dock-train/releases) 中的 `dock-train-1.0.1.zip`，解压到 `%APPDATA%\DeskGlaze\plugins\dock-train\`，确保该目录下直接有 `plugin.ini`。在「设置 → 插件」重新载入并启用「Dock 小火车」。
+需要支持插件 API 9 的 DeskGlaze。下载 [Releases](https://github.com/perfree/deskglaze-dock-train/releases) 中的 `dock-train-1.0.2.zip`，解压到 `%APPDATA%\DeskGlaze\plugins\dock-train\`，确保该目录下直接有 `plugin.ini`。在「设置 → 插件」重新载入并启用「Dock 小火车」。
 
+- 在插件设置的「行车路线」中选择 **环绕整圈**（默认）或 **沿边往返**。环绕时，底部等贴近屏幕边缘的路段按剩余空间显示。没有间隙时列车会暂时看不见，绕到另一端再出现。增大 Dock 的屏幕边距可露出更多车身。往返模式沿朝向桌面的一边行驶，列车在两端停稳后掉头，车头始终在前。
 - 点击顶栏的火车图标暂停或继续。右键可以喷汽或收起整条铁路。收起状态会保存，再点顶栏图标即可显示。
 - 在插件设置中调整行车速度、火车大小和车厢数量。蒸汽和鼠标靠近时的额外喷汽都可以关闭。全程静音。
 - **始终置顶**默认关闭。车头、车厢、蒸汽、轨道和信号灯一起贴在桌面上。打开后，它们一起显示在普通窗口上方。两种模式下鼠标点击都可以穿透。
@@ -22,12 +23,13 @@
 
 ## English
 
-Dock Train adds a tiny clockwork steam train to the edge of your DeskGlaze Dock. The train stops and turns at both ends of the track, with the engine always in front. Move the pointer over the engine for an extra puff of steam.
+Dock Train adds a tiny clockwork steam train that circles your DeskGlaze Dock. Each coach follows the engine around the bends. Move the pointer over the engine for an extra puff of steam.
 
 ### Install and use
 
-Use DeskGlaze with plugin API 9 or later. Extract `dock-train-1.0.1.zip` from [Releases](https://github.com/perfree/deskglaze-dock-train/releases) into `%APPDATA%\DeskGlaze\plugins\dock-train\` with `plugin.ini` directly inside that folder. Reload plugins under Settings → Plugins and enable Dock Train.
+Use DeskGlaze with plugin API 9 or later. Extract `dock-train-1.0.2.zip` from [Releases](https://github.com/perfree/deskglaze-dock-train/releases) into `%APPDATA%\DeskGlaze\plugins\dock-train\` with `plugin.ini` directly inside that folder. Reload plugins under Settings → Plugins and enable Dock Train.
 
+- Choose **Full circuit** (default) or **Shuttle** under Route in plugin settings. The full circuit follows all four sides. The screen edge clips the train where space is limited. With no margin it disappears and reappears around the next bend. Increase the Dock margin to see more of the train. Shuttle follows the inner edge, stopping and turning at each end with the engine always in front.
 - Click the train icon in the top bar to pause or resume. Right-click to puff steam or hide the whole railway. The plugin remembers when you hide it. Click the icon again to bring it back.
 - Adjust travel speed, train size and coach count in plugin settings. Steam and extra puffs on hover are optional. The train runs silently.
 - **Always on top** is off by default. Turn it on to show the train, steam, track and signal above ordinary windows. Clicks pass through all layers in both modes.
@@ -46,10 +48,10 @@ The locomotive, coaches, driving wheel and store icon use AI-generated transpare
 
 ```sh
 node tests/run.mjs
-node tools/package.mjs v1.0.1
+node tools/package.mjs v1.0.2
 ```
 
-可选的 Windows 测试使用 DeskGlaze 自带的 QuickJS 和模拟屏幕，检查出帧、图层切换与清理。Optional Windows test using DeskGlaze's QuickJS host and simulated monitor data.
+可选的 Windows 测试使用 DeskGlaze 自带的 QuickJS 和模拟屏幕，检查完整绕行、路线切换、置顶和清理。The optional Windows test checks a complete circuit, switching to Shuttle, always-on-top and cleanup in the QuickJS host with synthetic monitors.
 
 ```powershell
 node tests/quickjs.mjs "path\to\deskglaze.exe"

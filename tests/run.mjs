@@ -15,6 +15,7 @@ const empty = h => {
 test('manifest, transparent body dimensions and store art', () => {
   const ini = fs.readFileSync(path.join(root, 'plugin.ini'), 'utf8');
   assert.match(ini, /^api=9$/m);
+  assert.match(ini, /^set=route \| 行车路线 \| choice 环绕整圈:loop; 沿边往返:shuttle$/m);
   assert.match(ini, /^permissions=layer,layout$/m);
   assert.match(ini, /^set=top \| 始终置顶 \| switch 0$/m);
   assert.match(ini, /^set.en=top \| Always on top \| switch 0$/m);
@@ -114,8 +115,86 @@ test('window coverage, desktop default and synchronized top switch', () => {
   assert.equal(h.layers.size, 2);
 });
 
-test('braking, red stop, wheel phase and a complete return', () => {
+test('closed circuit on four Dock edges, separate carriage turns and visible track clipping', () => {
   const h = host({ speed: '200' });
+  const screens = [0, 1, 2, 3].map((i) => {
+    const s = monitor(i, { scale: 1 + .25 * i });
+    const d = s.dock;
+    if (i === 1 || i === 2) d.h = 480;
+    else d.w = 480;
+    d.items = d.items.slice(0, 7);
+    return s;
+  });
+  h.emit('space', { screens });
+  const angles = [0, 90, 270, 180];
+  const loops = screens.map(() => ({ turns: new Set(), returned: false, bent: false }));
+  const delta = (a, b) => Math.abs((a - b + 540) % 360 - 180);
+  for (let frame = 0; frame < 284; frame++) {
+    h.run(34);
+    for (const [i, s] of screens.entries()) {
+      const l = h.layers.get('train' + i), trip = loops[i];
+      for (const layer of [l, h.layers.get('rail' + i)]) {
+        assert.ok(layer.x >= 0 && layer.x + layer.w <= s.w + .01);
+        assert.ok(layer.y >= 0 && layer.y + layer.h <= s.h + .01);
+      }
+      const cars = ['engine', 'amber', 'teal'].map(k => sprites(l, k)[0]);
+      const heading = (cars[0].deg - angles[i] + 360) % 360;
+      trip.turns.add(Math.floor(heading / 45));
+      if (!heading && trip.turns.has(7)) trip.returned = true;
+      if (delta(cars[0].deg, cars[1].deg) >= 45) trip.bent = true;
+      for (const [j, car] of cars.entries()) {
+        assert.equal(car.dir, 1, 'no reverse or mirroring');
+        if (trip.last) {
+          const p = trip.last[j];
+          assert.ok(delta(car.deg, p.deg) < 25, 'smooth rotation');
+          assert.ok(Math.hypot(car.x - p.x, car.y - p.y) < .5 * cars[0].h, 'no teleporting');
+        }
+        if (j) {
+          const dist = Math.hypot(car.x - cars[j-1].x, car.y - cars[j-1].y) / cars[0].h;
+          assert.ok(dist > 1.5 && dist < 2.2, 'coaches stay connected');
+        }
+      }
+      if (heading === 180 && i === 0) {
+        const wheel = sprites(l, 'driver')[1];
+        assert.ok(cars[0].y > s.h && wheel.y < s.h, 'wheels show in the remaining margin');
+      }
+      trip.last = cars;
+    }
+  }
+  for (const trip of loops) assert.ok(trip.turns.size === 8 && trip.returned && trip.bent);
+  assert.equal(h.counts.get('rail0'), 1, 'static rails');
+});
+
+test('zero outer margin, route changes, pause and size changes in flight', () => {
+  const s = monitor();
+  s.dock.h = 64;
+  s.dock.y += 16;
+  s.dock.items.forEach(i => i.y += 16);
+  const h = host({ speed: '200', size: '130', steam: '0', top: '1' });
+  h.emit('space', s);
+  h.run(4000);
+  const layer = h.layers.get('train0');
+  assert.equal(engine(h).deg, 180);
+  assert.ok(sprites(layer, 'driver').every(w => w.y > s.h), 'no artificial gap');
+  assert.ok(layer.y + layer.h <= s.h && layer.level === 'top');
+  h.act('toggle');
+  assert.equal(h.timers.size, 0);
+  h.emit('set', { route: 'shuttle', steam: '1', size: '70' });
+  assert.equal(engine(h).deg, 0);
+  assert.ok(engine(h).y < s.dock.y);
+  h.act('toggle');
+  h.run(1000);
+  h.emit('set', { route: 'loop', cars: '0', top: '0' });
+  assert.equal(sprites(h.layers.get('train0'), 'amber').length, 0);
+  assert.equal(h.layers.get('train0').level, 'desktop');
+  h.run(1000);
+  assert.ok(puffs(h) > 0);
+  h.emit('unload');
+  empty(h);
+});
+
+test('braking, red stop, wheel phase and a complete return', () => {
+  const h = host({ speed: '200', route: 'shuttle' });
   h.emit('space', monitor());
   const x = engine(h).x;
   const phase = () => sprites(h.layers.get('train0'), 'driver')[0].deg;
@@ -140,7 +219,7 @@ test('braking, red stop, wheel phase and a complete return', () => {
 test('engine leads after both turns on every Dock edge, with zero, one or two coaches', () => {
   const along = (p, i) => [p.x, p.y, -p.y, -p.x][i];
   for (const cars of ['0', '1', '2']) {
-    const h = host({ cars, speed: '200' });
+    const h = host({ cars, speed: '200', route: 'shuttle' });
     h.emit('space', { screens: [0, 1, 2, 3].map(i => monitor(i)) });
     for (const dir of [1, -1, 1]) {
       for (let i = 0; i < 90 && engine(h).dir !== dir; i++) h.run(100);
@@ -175,7 +254,7 @@ test('engine leads after both turns on every Dock edge, with zero, one or two co
 });
 
 test('hover follows the returning engine instead of the rear coach', () => {
-  const h = host({ speed: '200', steam: '0' });
+  const h = host({ speed: '200', steam: '0', route: 'shuttle' });
   h.emit('space', monitor());
   h.run(4300);
   assert.equal(engine(h).dir, -1);
