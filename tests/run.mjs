@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { host, monitor, root, sprites } from './host.mjs';
 
 const engine = (h, i = 0) => sprites(h.layers.get('train' + i), 'engine')[0];
-const red = h => h.layers.get('rail0').draw.some(op => op.endsWith('#FD3324'));
 const puffs = h => h.layers.get('train0').draw.filter(op => op.includes('#FFFFFF')).length;
 const empty = h => {
   assert.equal(h.timers.size, 0);
@@ -38,20 +37,19 @@ test('four orientations, mixed DPI, wheel contacts, main monitor and unplug', ()
   h.emit('space', { screens });
   h.run(1100);
   assert.equal(h.timers.size, 1);
-  assert.equal(h.layers.size, 8);
+  assert.equal(h.layers.size, 4);
   for (let i = 0; i < 4; i++) {
-    const l = h.layers.get('train' + i), rail = h.layers.get('rail' + i);
+    const l = h.layers.get('train' + i);
     const e = engine(h, i);
     assert.equal(l.screen, screens[i].id);
     assert.equal(e.deg, [0, 90, 270, 180][i]);
     assert.equal(e.h, 48);
     assert.equal(sprites(l, 'teal').length + sprites(l, 'amber').length, 2);
-    const top = rail.draw.find(op => op.endsWith('#DFE9F3')).split(' ').map(Number);
     const wheels = sprites(l, 'driver');
     assert.equal(wheels.length, 3);
     for (const w of wheels) {
-      const clearance = i === 1 || i === 2 ? Math.abs(rail.x + top[1] - w.x) : Math.abs(rail.y + top[2] - w.y);
-      assert.ok(Math.abs(clearance - w.w / 2) < .3, 'tyres must touch the rail');
+      const clearance = [920 - w.y, w.x - 75, 1525 - w.x, w.y - 75][i];
+      assert.ok(Math.abs(clearance - w.w / 2) < .3, 'tyres must touch the Dock plate');
     }
     assert.ok([e.y < 920, e.x > 80, e.x < 1520, e.y > 80][i]);
   }
@@ -59,15 +57,15 @@ test('four orientations, mixed DPI, wheel contacts, main monitor and unplug', ()
     h.emit('set', { top });
     h.run(80);
     for (const l of h.layers.values()) assert.equal(l.level, top === '1' ? 'top' : 'desktop');
-    assert.equal(h.layers.size, 8);
+    assert.equal(h.layers.size, 4);
   }
   h.emit('space', { screens: [screens[3], screens[0]] });
-  assert.equal(h.layers.size, 4);
-  h.emit('set', { screens: 'home' });
   assert.equal(h.layers.size, 2);
+  h.emit('set', { screens: 'home' });
+  assert.equal(h.layers.size, 1);
   for (const l of h.layers.values()) assert.equal(l.screen, screens[0].id);
   h.emit('space', { screens: [screens[1]] });
-  assert.equal(h.layers.size, 2);
+  assert.equal(h.layers.size, 1);
   for (const l of h.layers.values()) assert.equal(l.screen, screens[1].id);
   h.emit('unload');
   empty(h);
@@ -80,18 +78,18 @@ test('one shared timer, no layers while inactive, release removed screens', () =
     { dock: { ...monitor().dock, items: [] } }, { dock: { x: 0, y: 900, w: 34, h: 60 } }]) {
     h.emit('space', monitor());
     h.run(80);
-    assert.equal(h.layers.size, 2);
+    assert.equal(h.layers.size, 1);
     h.emit('space', monitor(0, patch));
     h.run(200);
     empty(h);
   }
   const screens = Array.from({ length: 12 }, (_, i) => monitor(i % 4, { id: 'm' + i }));
   h.emit('space', { screens });
-  assert.equal(h.layers.size, 16);
+  assert.equal(h.layers.size, 8);
   h.emit('space', { screens: screens.map(s => ({ ...s, id: 'new-' + s.id })) });
-  assert.equal(h.layers.size, 16);
+  assert.equal(h.layers.size, 8);
   h.emit('space', { screens: [monitor(0, { full: true }), monitor(1)] });
-  assert.equal(h.layers.size, 2);
+  assert.equal(h.layers.size, 1);
   h.emit('space', { screens, saver: true });
   empty(h);
 });
@@ -100,22 +98,33 @@ test('window coverage, desktop default and synchronized top switch', () => {
   const h = host();
   const left = { x: 0, y: 0, w: 800, h: 1000 }, right = { ...left, x: 800 };
   h.emit('space', monitor(0, { windows: [left] }));
-  assert.equal(h.layers.get('rail0').level, 'desktop');
+  assert.equal(h.layers.get('train0').level, 'desktop');
   h.emit('space', monitor(0, { windows: [right, left] }));
   empty(h);
   h.emit('set', { top: '1' });
   h.run(100);
-  assert.equal(h.layers.size, 2);
+  assert.equal(h.layers.size, 1);
   for (const l of h.layers.values()) assert.equal(l.level, 'top');
   h.emit('set', { top: '0' });
   empty(h);
   h.emit('space', monitor(0, { windows: [{ ...left, w: 1600 }] }));
   empty(h);
   h.emit('space', monitor(0, { windows: [{ ...left, h: 880 }, right] }));
-  assert.equal(h.layers.size, 2);
+  assert.equal(h.layers.size, 1);
 });
 
-test('closed circuit on four Dock edges, separate carriage turns and visible track clipping', () => {
+// Signed distance from an axle to the rounded plate, including the corners.
+function checkContact(layer, x, y, w, h, r) {
+  const tyre = .152 * sprites(layer, 'engine')[0].h;
+  for (const wheel of sprites(layer, 'driver')) {
+    const dx = Math.abs(wheel.x - x - w / 2) - w / 2 + r;
+    const dy = Math.abs(wheel.y - y - h / 2) - h / 2 + r;
+    const clearance = Math.hypot(Math.max(0, dx), Math.max(0, dy)) + Math.min(0, Math.max(dx, dy)) - r;
+    assert.ok(Math.abs(clearance - tyre) < .03, 'wheel touches Dock throughout turn');
+  }
+}
+
+test('closed circuit on four Dock edges, separate carriage turns and visible edge clipping', () => {
   const h = host({ speed: '200' });
   const screens = [0, 1, 2, 3].map((i) => {
     const s = monitor(i, { scale: 1 + .25 * i });
@@ -127,17 +136,18 @@ test('closed circuit on four Dock edges, separate carriage turns and visible tra
   });
   h.emit('space', { screens });
   const angles = [0, 90, 270, 180];
+  // Physical plates exclude the gap between each Dock and the screen edge.
+  const plates = [[400,920,480,64], [11,100,64,480], [1525,100,64,480], [400,11,480,64]];
   const loops = screens.map(() => ({ turns: new Set(), returned: false, bent: false }));
   const delta = (a, b) => Math.abs((a - b + 540) % 360 - 180);
   for (let frame = 0; frame < 284; frame++) {
     h.run(34);
     for (const [i, s] of screens.entries()) {
       const l = h.layers.get('train' + i), trip = loops[i];
-      for (const layer of [l, h.layers.get('rail' + i)]) {
-        assert.ok(layer.x >= 0 && layer.x + layer.w <= s.w + .01);
-        assert.ok(layer.y >= 0 && layer.y + layer.h <= s.h + .01);
-      }
+      assert.ok(l.x >= 0 && l.x + l.w <= s.w + .01);
+      assert.ok(l.y >= 0 && l.y + l.h <= s.h + .01);
       const cars = ['engine', 'amber', 'teal'].map(k => sprites(l, k)[0]);
+      checkContact(l, ...plates[i], 64 * .30);
       const heading = (cars[0].deg - angles[i] + 360) % 360;
       trip.turns.add(Math.floor(heading / 45));
       if (!heading && trip.turns.has(7)) trip.returned = true;
@@ -162,7 +172,41 @@ test('closed circuit on four Dock edges, separate carriage turns and visible tra
     }
   }
   for (const trip of loops) assert.ok(trip.turns.size === 8 && trip.returned && trip.bent);
-  assert.equal(h.counts.get('rail0'), 1, 'static rails');
+  assert.equal(h.counts.has('rail0'), false);
+  assert.equal(h.layers.size, 4);
+  for (const layer of h.layers.values()) {
+    assert.doesNotMatch(layer.draw.join(' '), /#513426|#DFE9F3|#00C760|#FD3324/);
+  }
+});
+
+test('physical plate overrides reserved space at every edge, including 42% and square corners', () => {
+  const plates = [[408,916,460,72], [8,108,72,460], [1520,108,72,460], [408,8,460,72]];
+  const screens = plates.map((_, i) => {
+    const s = monitor(i, { scale: 1 + i * .25 });
+    s.dock.items = s.dock.items.slice(0, 7);
+    return s;
+  });
+  const h = host({ speed: '200', steam: '0' });
+  for (const radius of [72 * .42, 0]) {
+    const turns = plates.map(() => new Set());
+    for (const [i, [x, y, w, height]] of plates.entries()) {
+      screens[i].dock.plate = { x, y, w, h: height, radius };
+    }
+    h.emit('space', { screens });
+    for (let f = 0; f < 290; f++) {
+      h.run(34);
+      for (const [i, plate] of plates.entries()) {
+        checkContact(h.layers.get('train' + i), ...plate, radius);
+        turns[i].add(Math.floor(engine(h, i).deg / 90) % 4);
+      }
+    }
+    for (const s of turns) assert.equal(s.size, 4);
+  }
+  h.emit('set', { route: 'shuttle' });
+  const before = engine(h).y;
+  screens[0].dock.items[2].y -= 35;
+  h.emit('space', { screens });
+  assert.ok(engine(h).y < before - 20, 'magnified icons still lift the train');
 });
 
 test('zero outer margin, route changes, pause and size changes in flight', () => {
@@ -193,27 +237,27 @@ test('zero outer margin, route changes, pause and size changes in flight', () =>
   empty(h);
 });
 
-test('braking, red stop, wheel phase and a complete return', () => {
+test('braking, stop, wheel phase and a complete return', () => {
   const h = host({ speed: '200', route: 'shuttle' });
   h.emit('space', monitor());
   const x = engine(h).x;
   const phase = () => sprites(h.layers.get('train0'), 'driver')[0].deg;
   const init = phase();
   h.run(1000);
-  assert.ok(phase() > init && engine(h).x > x && !red(h));
-  assert.equal(h.counts.get('rail0'), 1);
+  assert.ok(phase() > init && engine(h).x > x);
+  assert.equal(h.counts.has('rail0'), false);
   let held = 0, reversed = false, returned = false, previous = engine(h).x;
   for (let i = 0; i < 150; i++) {
     h.run(100);
     const next = engine(h).x;
-    if (red(h) && previous === next) held++;
-    if (held && !red(h) && previous > next) reversed = true;
+    if (engine(h).dir === 1 && previous === next) held++;
+    if (held && previous > next) reversed = true;
     if (reversed && next < x && next > previous) returned = true;
     assert.ok(next + engine(h).w / 2 < 1177 && next > 423);
     previous = next;
   }
   assert.ok(held >= 10 && reversed && returned);
-  assert.ok(h.counts.get('rail0') < 10, 'static rail should not redraw each frame');
+  assert.equal(h.layers.size, 1);
 });
 
 test('engine leads after both turns on every Dock edge, with zero, one or two coaches', () => {
@@ -306,7 +350,7 @@ test('hover and menu steam, pause, resume and remembered visibility', () => {
   assert.equal(h.layers.get('train0').near, 0);
   h.act(h.desk.item.act);
   assert.equal(h.timers.size, 0);
-  assert.ok(red(h));
+  assert.equal(h.layers.size, 1);
   assert.equal(h.desk.items[0].text, 'Resume');
   h.emit('set', { top: '1' });
   assert.equal(h.layers.get('train0').level, 'top');
@@ -322,7 +366,7 @@ test('hover and menu steam, pause, resume and remembered visibility', () => {
   fresh.emit('space', s);
   empty(fresh);
   fresh.act('toggle');
-  assert.equal(fresh.layers.size, 2);
+  assert.equal(fresh.layers.size, 1);
   fresh.emit('unload');
   fresh.run(500);
   empty(fresh);

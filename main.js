@@ -1,4 +1,4 @@
-// Dock Train — two click-through layers per visible Dock. All distances in the
+// Dock Train — one click-through layer per visible Dock. All distances in the
 // simulation are in units of one icon. DeskGlaze applies monitor DPI itself.
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 const round = v => Math.round(v * 100) / 100;
@@ -43,18 +43,25 @@ function layout(s) {
   const items = (Array.isArray(d.items) ? d.items : []).filter(i => valid(i) && Math.min(i.w, i.h) > 4);
   if (Array.isArray(d.items) && !items.length) return;
 
-  // Use a small unzoomed icon for the normal scale. Move the rail out of
-  // the way of any enlarged icon instead of drawing over its face.
+  // Use a small unzoomed icon for the normal scale. Keep wheels on the
+  // plate unless a magnified icon protrudes above it.
   const cross = tx ? d.h : d.w;
   const icon = clamp(Math.min(cross * .85, ...items.map(i => Math.min(i.w, i.h))), 16, 100);
   const face = r => [-r.y, r.x + r.w, -r.x, r.y + r.h][pos];
-  // Non-bottom dock_area includes up to 6 px of extra reserved margin.
-  let edge = face(d);
-  if (items.length) edge = Math.max(edge - (pos ? 6 : 0),
-    Math.max(...items.map(face)) + [2, 7, 7, 9][pos]);
+  // Newer hosts report the actual plate in screen-local logical pixels.
+  // Older dock_area rectangles also include the reserved screen margin.
+  const plate = valid(d.plate) ? d.plate : null;
+  const bounds = plate ?? d;
+  const nearPad = pos === 3 ? 9 : 7;
+  const pad = items.length ? face(d) - Math.min(...items.map(face)) : nearPad;
+  const reserve = pos ? clamp(pad - nearPad, 0, 6) : 0;
+  const lip = plate ? face(plate) : face(d) - reserve;
+  const edge = Math.max(lip, ...items.map(face));
   const room = [0, s.w, 0, s.h][pos] - edge;
-  const start = Math.max(0, tx ? d.x : d.y);
-  const end = Math.min(tx ? s.w : s.h, tx ? d.x + d.w : d.y + d.h);
+  const low = tx ? bounds.x : bounds.y;
+  const high = low + (tx ? bounds.w : bounds.h);
+  const start = plate && opts.loop ? low : Math.max(0, low);
+  const end = plate && opts.loop ? high : Math.min(tx ? s.w : s.h, high);
   const inset = Math.min(icon * .48, (end - start) * .048);
   // The host clamps drawing coordinates at 4000.
   const span = Math.min(3980, end - start - 2 * inset);
@@ -66,34 +73,37 @@ function layout(s) {
   const length = ENGINE + cars * PITCH;
   const run = total - length - .9;
   const a = (start + end - (tx + ty) * span) / 2;
-  const lip = edge + .082 * unit;
   const dpi = Number.isFinite(s.scale) ? clamp(s.scale, .5, 6) : 1;
   const screen = String(s.id ?? '');
   if (opts.loop) {
-    // Dock's reported outer edge includes the gap to the monitor border.
-    // Estimate the actual plate from the unzoomed icons and their foot padding.
+    // If the host omits the plate, estimate its far edge from icon padding.
     const outside = r => [-(r.y + r.h), r.x, -(r.x + r.w), r.y][pos];
-    let back = outside(d);
-    if (items.length) {
-      const pad = face(d) - Math.min(...items.map(face));
-      const foot = Math.max(pos === 3 ? 7 : 9, pad + [2, -4, -4, -8][pos]);
+    let back = outside(bounds);
+    if (!plate && items.length) {
+      const foot = Math.max(pad - reserve, nearPad) + (pos === 3 ? -2 : 2);
       back = Math.max(back, Math.min(...items.map(outside)) - foot);
     }
-    const depth = Math.max(.8, (lip - back) / unit + .04);
-    const radius = Math.min(depth / 2, 1.08);
-    const side = depth - radius * 2;
-    const flat = Math.min(end - start - .74 * radius * unit, 3950 - 2 * radius * unit) / unit;
-    const lap = 2 * (flat + side + Math.PI * radius);
+    if (!(lip > back)) return;
+    const depth = (edge - back) / unit;
+    // Zero is a square corner. The wheel still turns around it on its own
+    // radius, while the contact point remains on the vertex.
+    const corner = Number.isFinite(plate?.radius) ? plate.radius : .30 * (lip - back);
+    const radius = clamp(corner, 0, .5 * Math.min(lip - back, end - start)) / unit;
+    const side = Math.max(0, depth - radius * 2);
+    const flat = Math.max(0, (end - start) / unit - 2 * radius);
+    // Parameterise by the axle path so the outer wheels keep their pitch
+    // on tight corners. The points returned by pose stay on the plate.
+    const lap = 2 * (flat + side + Math.PI * (radius + R));
     const startAt = (start + end - (tx + ty) * flat * unit) / 2;
     return {
       loop: true, screen, tx, ty, angle, unit, flat, side, radius, depth,
       total: lap, run: lap, cars, length, dpi, sw: s.w, sh: s.h,
-      ox: tx ? startAt : ty * lip, oy: ty ? startAt : -tx * lip,
+      ox: tx ? startAt : ty * edge, oy: ty ? startAt : -tx * edge,
     };
   }
   return {
     loop: false, screen, tx, ty, angle, unit, total, cars, length, run, dpi,
-    ox: tx ? a : ty * lip, oy: ty ? a : -tx * lip,
+    ox: tx ? a : ty * edge, oy: ty ? a : -tx * edge,
   };
 }
 
@@ -136,48 +146,6 @@ function pen(g, layer, origin = 0, dir = 1) {
         1, 1, 0, file, round(dir * turn + g.angle)].join(' '));
     },
   };
-}
-
-function paintRail(t, red) {
-  const g = t.g, n = g.total;
-  const c = canvas(g, 0, n, -.14, 1.14);
-  const count = Math.min(170, Math.round(n / .245));
-  c.line(.02, -.08, n - .02, -.08, .072, '#15273A4A');
-  for (let i = 0; i < count; i++) {
-    const x = (i + .5) * n / count;
-    c.line(x - .06, -.075, x + .06, -.075, .062, '#513426');
-    c.line(x - .06, -.046, x + .06, -.046, .042, '#BD8053');
-  }
-  c.line(0, -.022, n, -.022, .056, '#3D414A');
-  c.line(0, 0, n, 0, .023, '#DFE9F3');
-
-  signal(c, n - .31, red);
-  desk.layer(t.rail, c.layer);
-  t.red = red;
-}
-
-// Brass signal post, stepped foot, black hood and coloured glass.
-function signal(c, x, red) {
-  c.line(x, .01, x, .92, .057, '#583C22');
-  c.line(x - .01, .02, x - .01, .93, .021, '#F2C576');
-  c.line(x - .092, .038, x + .092, .038, .066, '#5F4124');
-  c.line(x - .08, .076, x + .08, .076, .033, '#E8B767');
-  c.dot(x, .13, .056, '#956229');
-  c.dot(x - .017, .145, .021, '#FFE2A3');
-  c.line(x - .047, .49, x + .047, .49, .044, '#8E5426');
-  c.line(x - .034, .505, x + .034, .505, .015, '#FFEAB5');
-  c.dot(x, .94, .042, '#8C5622');
-  c.dot(x - .012, .951, .021, '#FFD57B');
-  c.dot(x, .732, .184, '#493729');
-  c.dot(x, .743, .174, '#D8A761');
-  c.dot(x, .735, .151, '#1F2C34');
-  c.line(x - .18, .784, x - .04, .784, .084, '#202C2F');
-  c.dot(x - .163, .77, .054, '#202C2F');
-  c.dot(x - .033, .693, .123, '#0C1519');
-  c.dot(x - .034, .695, .205, red ? '#FF451A30' : '#4DFF9930');
-  c.dot(x - .033, .69, .097, red ? '#FD3324' : '#00C760');
-  c.dot(x - .033, .69, .061, red ? '#FF9E72' : '#7FFFB2');
-  c.dot(x - .057, .712, .031, '#FFFFF6');
 }
 
 function paintWheels(c, x, spin, wheel) {
@@ -279,7 +247,7 @@ function plume(t, brush, stack, origin) {
 // Sample a closed rounded rectangle by arc length. The second half is a
 // half-turn of the first. The tangent is continuous at all four corners.
 function pose(g, distance) {
-  const half = g.total / 2, r = g.radius, quarter = Math.PI * r / 2;
+  const half = g.total / 2, r = g.radius, quarter = Math.PI * (r + R) / 2;
   const s = (distance % g.total + g.total) % g.total;
   const d = s % half - g.flat;
   let x, y, a;
@@ -289,7 +257,7 @@ function pose(g, distance) {
     x = g.flat + r; y = -r - (d - quarter); a = Math.PI / 2;
   } else {
     const drop = d < quarter ? 0 : g.side;
-    a = (d - drop) / r;
+    a = (d - drop) / (r + R);
     x = g.flat + r * Math.sin(a);
     y = -drop - r * (1 - Math.cos(a));
   }
@@ -314,37 +282,6 @@ function join(layer, a, b, width, colour) {
   layer.draw.push(['line', round(a[0] - layer.x), round(a[1] - layer.y),
     round(b[0] - layer.x), round(b[1] - layer.y), round(width), colour].join(' '));
 }
-function loopRail(t) {
-  const g = t.g, r = g.radius;
-  const l = loopLayer(g, g.flat / 2, .5 - g.depth / 2, g.flat + 2 * r + .4, g.depth + 1.5);
-  const count = Math.min(167, Math.round(g.total / .245));
-  for (let i = 0; i < count; i++) {
-    const c = pen(pose(g, (i + .5) * g.total / count), l);
-    c.line(-.06, -.075, .06, -.075, .062, '#513426');
-    c.line(-.06, -.046, .06, -.046, .042, '#BD8053');
-  }
-  // Long straights need only one segment. Sample each quarter arc separately.
-  const stops = [pose(g, 0)];
-  for (const start of [0, g.total / 2]) {
-    let at = start + g.flat;
-    stops.push(pose(g, at));
-    for (let k = 0; k < 2; k++) {
-      const arc = Math.PI * r / 2;
-      for (let i = 1; i <= 11; i++) stops.push(pose(g, at + i * arc / 11));
-      at += arc;
-      if (!k && g.side > 0) { at += g.side; stops.push(pose(g, at)); }
-    }
-  }
-  for (const [y, size, ink] of [[-.022, .056, '#3D414A'], [0, .023, '#DFE9F3']]) {
-    for (let i = 1; i < stops.length; i++) {
-      join(l, point(stops[i - 1], 0, y), point(stops[i], 0, y), size * g.unit, ink);
-    }
-  }
-  signal(pen(g, l), g.flat - .35, paused);
-  desk.layer(t.rail, l);
-  t.red = paused;
-}
-
 // The coupler pivots on a curve. Find the next coach position that keeps
 // a small gap between the two lower body edges along their shared heading.
 function behind(g, front, rear) {
@@ -362,7 +299,7 @@ function behind(g, front, rear) {
   }
   return pose(g, front.distance - hi);
 }
-// Project the wheel centres back onto the curved rail. The body stays
+// Project the wheel centres back onto the Dock perimeter. The body stays
 // rigid while individual axles and the connecting rods follow the bend.
 function wheelAt(g, body) {
   return (u, r) => {
@@ -373,7 +310,6 @@ function wheelAt(g, body) {
 }
 function paintLoop(t) {
   const g = t.g;
-  if (paused !== t.red) loopRail(t);
   const head = pose(g, t.x), bodies = [head];
   for (let i = 0; i < g.cars; i++) bodies.push(behind(g, bodies[i], i ? COACH / 2 : PIVOT));
   const positions = bodies.concat(t.puffs.map(p => p.pose)).map(b =>
@@ -412,8 +348,6 @@ function locomotive(c, engine, spin, wheel) {
 function paint(t) {
   const g = t.g;
   if (g.loop) return paintLoop(t);
-  const red = paused || (t.dir > 0 && g.run - t.x < Math.min(g.run * .35, .35 + opts.speed * .48));
-  if (red !== t.red) paintRail(t, red);
   // Keep the same footprint while turning. All train parts, including rods
   // and lamps, use the rear as their origin and face the direction of travel.
   const left = .11 + t.x, engine = g.cars * PITCH;
@@ -423,7 +357,6 @@ function paint(t) {
   const from = clamp(left - (t.dir > 0 ? rearMargin : span - g.length - rearMargin), 0, g.total - span);
   const c = canvas(g, from, span, -.05, opts.steam ? 2.67 : 1.24, origin, t.dir);
   if (opts.steam) plume(t, c, engine + STACK, origin);
-  c.line(.11, 0, engine + 1.67, 0, .054, '#14121A62');
   for (let i = 0; i < g.cars; i++) {
     paintCoach(c, i * PITCH, i === g.cars - 1 ? 'amber.png' : 'teal.png', t.spin * R / .113);
   }
@@ -514,7 +447,6 @@ function covered(g, windows) {
 
 function remove(t) {
   desk.layer(t.name, null);
-  desk.layer(t.rail, null);
   trains.delete(t.g.screen);
 }
 function initial(g) {
@@ -525,7 +457,7 @@ function create(g) {
   let slot = 0;
   while (slots.has(slot)) slot++;
   const t = {
-    g, slot, name: 'train' + slot, rail: 'rail' + slot,
+    g, slot, name: 'train' + slot,
     dir: 1, x: initial(g), v: 0, wait: 0, spin: 0,
     puffs: [], gap: 0, burst: 0, over: false, lastPuff: 0,
   };
@@ -542,7 +474,7 @@ function sync(force = false) {
       if (!s || s.full || s.idle || s.saver || (opts.home && s !== home)) continue;
       const g = layout(s);
       if (g && !covered(g, s.windows)) routes.set(g.screen, g);
-      if (routes.size === 8) break; // host limit: 16 layers per plugin
+      if (routes.size === 8) break;
     }
   }
   for (const t of trains.values()) if (!routes.has(t.g.screen)) remove(t);
@@ -561,7 +493,6 @@ function sync(force = false) {
           Math.hypot(g.ox - t.g.ox, g.oy - t.g.oy) > g.unit)) t.puffs = [];
       }
       t.g = g;
-      t.red = undefined;
       t.over = false;
       if (paused || !opts.steam) { t.puffs = []; t.burst = t.gap = 0; }
     }
@@ -580,7 +511,7 @@ function controls() {
   desk.bar({ text: '', icon: shown && !paused ? 'EB4D' : 'E7C0', act: 'toggle' });
   const menu = [{ text: label, act: 'toggle' }];
   if (shown && !paused && opts.steam) menu.push({ text: T('喷一股蒸汽', 'Puff steam'), act: 'puff' });
-  if (shown) menu.push({ text: T('收起铁路', 'Hide railway'), act: 'hide' });
+  if (shown) menu.push({ text: T('收起小火车', 'Hide train'), act: 'hide' });
   desk.menu(menu);
 }
 

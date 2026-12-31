@@ -23,6 +23,8 @@ try {
     lang: 'en', sets: { ...defaults, speed: '200' }, rev: 1, perms: ['layer', 'layout'] });
   const screens = [monitor(), monitor(1, { scale: 1.5 })];
   screens[0].dock.w = screens[1].dock.h = 480;
+  screens[0].dock.plate = { x: 400, y: 920, w: 480, h: 64, radius: 26.88 };
+  screens[1].dock.plate = { x: 11, y: 100, w: 64, h: 480, radius: 0 };
   for (const s of screens) s.dock.items = s.dock.items.slice(0, 7);
   emit('space', { ...screens[0], screens });
   const quarters = [new Set(), new Set()];
@@ -32,6 +34,7 @@ try {
     assert.notEqual(msg.t, 'error', line);
     if (msg.t !== 'layer') continue;
     if (msg.v) {
+      assert.match(msg.name, /^train[01]$/);
       assert.equal(msg.v.hit, false);
       assert.ok(msg.v.draw.length > 0 && msg.v.draw.length <= 500);
       layers.set(msg.name, msg.v);
@@ -45,7 +48,7 @@ try {
       quarters[i].add(Math.floor(turn / 90));
       if (turn === 0 && quarters[i].has(3)) quarters[i].add(4);
     }
-    if (phase === 0 && frames > 5 && layers.size === 4) {
+    if (phase === 0 && frames > 5 && layers.size === 2) {
       for (const l of layers.values()) assert.equal(l.level, 'desktop');
       emit('set', { top: '1' });
       phase++;
