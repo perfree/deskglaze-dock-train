@@ -1,0 +1,55 @@
+// Optional Windows smoke test. Run with the path to a DeskGlaze executable.
+// Use only its QuickJS stdin/stdout bridge, with synthetic monitors.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
+import { defaults, monitor, root } from './host.mjs';
+
+if (!process.argv[2]) throw Error('Pass the path to deskglaze.exe');
+const data = path.join(root, 'dist', 'quickjs-test');
+fs.mkdirSync(data, { recursive: true });
+const child = spawn(path.resolve(process.argv[2]), ['--plugin-host'], { windowsHide: true, cwd: root });
+const done = once(child, 'exit');
+const send = msg => child.stdin.write(JSON.stringify({ id: 'dock-train', ...msg }) + '\n');
+const emit = (name, data) => send({ t: 'event', name, data });
+let phase = 0, frames = 0;
+const deadline = setTimeout(() => { child.kill(); }, 8000);
+const stream = createInterface({ input: child.stdout });
+try {
+  send({ t: 'load', dir: root, file: 'main.js', data, api: 9, level: 9,
+    lang: 'en', sets: defaults, rev: 1, perms: ['layer', 'layout'] });
+  emit('space', { ...monitor(), screens: [monitor(), monitor(1, { scale: 1.5 })] });
+  const layers = new Map();
+  for await (const line of stream) {
+    const msg = JSON.parse(line);
+    assert.notEqual(msg.t, 'error', line);
+    if (msg.t !== 'layer') continue;
+    if (msg.v) {
+      assert.equal(msg.v.hit, false);
+      assert.ok(msg.v.draw.length > 0 && msg.v.draw.length <= 500);
+      layers.set(msg.name, msg.v);
+    } else layers.delete(msg.name);
+    if (msg.name === 'train0' && msg.v) frames++;
+    if (phase === 0 && frames > 5 && layers.size === 4) {
+      for (const l of layers.values()) assert.equal(l.level, 'desktop');
+      emit('set', { top: '1' });
+      phase++;
+    } else if (phase === 1 && [...layers.values()].every(l => l.level === 'top')) {
+      emit('space', monitor(0, { idle: true }));
+      phase++;
+    } else if (phase === 2 && !layers.size) {
+      send({ t: 'unload' });
+      child.stdin.end();
+      phase++;
+    }
+  }
+  assert.equal((await done)[0], 0);
+  assert.equal(phase, 3);
+  console.log('QuickJS passed. Two synthetic displays,', frames, 'train frames, top switch and cleanup.');
+} finally {
+  clearTimeout(deadline);
+  if (child.exitCode === null) child.kill();
+}
