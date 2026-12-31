@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { defaults, monitor, root } from './host.mjs';
+import { defaults, monitor, root, sprites } from './host.mjs';
 
 if (!process.argv[2]) throw Error('Pass the path to deskglaze.exe');
 const data = path.join(root, 'dist', 'quickjs-test');
@@ -16,11 +16,11 @@ const done = once(child, 'exit');
 const send = msg => child.stdin.write(JSON.stringify({ id: 'dock-train', ...msg }) + '\n');
 const emit = (name, data) => send({ t: 'event', name, data });
 let phase = 0, frames = 0;
-const deadline = setTimeout(() => { child.kill(); }, 8000);
+const deadline = setTimeout(() => { child.kill(); }, 12000);
 const stream = createInterface({ input: child.stdout });
 try {
   send({ t: 'load', dir: root, file: 'main.js', data, api: 9, level: 9,
-    lang: 'en', sets: defaults, rev: 1, perms: ['layer', 'layout'] });
+    lang: 'en', sets: { ...defaults, speed: '200' }, rev: 1, perms: ['layer', 'layout'] });
   emit('space', { ...monitor(), screens: [monitor(), monitor(1, { scale: 1.5 })] });
   const layers = new Map();
   for await (const line of stream) {
@@ -37,7 +37,12 @@ try {
       for (const l of layers.values()) assert.equal(l.level, 'desktop');
       emit('set', { top: '1' });
       phase++;
-    } else if (phase === 1 && [...layers.values()].every(l => l.level === 'top')) {
+    } else if (phase === 1 && [...layers.values()].every(l => l.level === 'top') &&
+      ['train0', 'train1'].every(k => sprites(layers.get(k), 'engine')[0].dir === -1)) {
+      for (const [k, axis] of [['train0', 'x'], ['train1', 'y']]) {
+        const layer = layers.get(k);
+        assert.ok(sprites(layer, 'engine')[0][axis] < sprites(layer, 'amber')[0][axis]);
+      }
       emit('space', monitor(0, { idle: true }));
       phase++;
     } else if (phase === 2 && !layers.size) {
@@ -48,7 +53,7 @@ try {
   }
   assert.equal((await done)[0], 0);
   assert.equal(phase, 3);
-  console.log('QuickJS passed. Two synthetic displays,', frames, 'train frames, top switch and cleanup.');
+  console.log('QuickJS passed. Two synthetic displays,', frames, 'train frames, top switch, turns and cleanup.');
 } finally {
   clearTimeout(deadline);
   if (child.exitCode === null) child.kill();

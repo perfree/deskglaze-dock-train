@@ -23,7 +23,7 @@ let opts = options(), space = null;
 let shown = desk.storage.get('shown', true) !== false, paused = false;
 let timer = null, last = 0;
 const trains = new Map();
-const ENGINE = 1.92, COACH = 1.40, PITCH = 1.54, R = .152;
+const ENGINE = 1.92, COACH = 1.40, PITCH = 1.54, R = .152, STACK = 1.405;
 const valid = r => r && [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w > 0 && r.h > 0;
 
 // Along the track, then away from the glass. Rotate the entire local coordinate
@@ -78,7 +78,7 @@ function point(g, x, y) {
 
 // Keep the layer's pixel origin snapped but draw inside it at subpixel
 // precision. This also keeps the sizes stable on mixed-DPI desktops.
-function canvas(g, from, width, lo, hi) {
+function canvas(g, from, width, lo, hi, origin = 0, dir = 1) {
   const [x1, y1] = point(g, from, lo);
   const [x2, y2] = point(g, from + width, hi);
   const snap = x => Math.floor(x * g.dpi) / g.dpi;
@@ -87,7 +87,7 @@ function canvas(g, from, width, lo, hi) {
   const h = Math.ceil(Math.abs(y2 - y1) + 1 / g.dpi);
   const draw = [], unit = g.unit;
   const at = (u, v) => {
-    const [a, b] = point(g, u, v);
+    const [a, b] = point(g, origin + dir * u, v);
     return [a - x, b - y];
   };
   return {
@@ -102,8 +102,10 @@ function canvas(g, from, width, lo, hi) {
     },
     sprite(file, cx, cy, width, height, turn = 0) {
       const p = at(cx, cy), sw = width * unit, sh = height * unit;
-      draw.push(['sprite', round(p[0] - sw / 2), round(p[1] - sh / 2), round(sw), round(sh),
-        1, 1, 0, file, round(turn + g.angle)].join(' '));
+      // The host mirrors negative widths about the unchanged sprite centre,
+      // then rotates. Reverse wheel rotation before adding the Dock angle.
+      draw.push(['sprite', round(p[0] - sw / 2), round(p[1] - sh / 2), round(dir * sw), round(sh),
+        1, 1, 0, file, round(dir * turn + g.angle)].join(' '));
     },
   };
 }
@@ -206,20 +208,21 @@ function whistle(t) {
   t.burst = 5;
   t.gap = 0;
 }
-function plume(t, c, stack) {
+function plume(t, c, stack, origin) {
   for (const p of t.puffs) {
     const f = p.age / p.life;
-    const x = stack + p.dx + Math.sin(f * 8 + p.phase) * .024;
+    const x = stack + t.dir * (p.dx + Math.sin(f * 8 + p.phase) * .024);
     const y = 1.184 + p.rise * (1.4 - .4 * f) * f + Math.cos(p.phase) * f * .052;
     const r = p.radius * (.40 + .79 * f);
-    const alpha = clamp(Math.min(x, t.g.total - x) / (r * 1.9), 0, 1) * (1 - f);
+    const trackX = origin + t.dir * x;
+    const alpha = clamp(Math.min(trackX, t.g.total - trackX) / (r * 1.9), 0, 1) * (1 - f);
     const white = a => '#FFFFFF' + Math.round(alpha * a).toString(16).padStart(2, '0');
     c.dot(x, y, r * 1.52, white(26));
     c.dot(x, y, r * 1.18, white(42));
     c.dot(x, y, r * .94, white(59));
     for (let i = 0; i < 3; i++) {
       const a = p.phase + 2 * i + f;
-      const u = x + r * Math.cos(a) * .51, v = y + r * Math.sin(a) * .51;
+      const u = x + t.dir * r * Math.cos(a) * .51, v = y + r * Math.sin(a) * .51;
       c.dot(u, v, .72 * r, white(36));
       c.dot(u, v, .52 * r, white(51));
     }
@@ -230,16 +233,19 @@ function paint(t) {
   const g = t.g;
   const red = paused || (t.dir > 0 && g.run - t.x < Math.min(g.run * .35, .35 + opts.speed * .48));
   if (red !== t.red) paintRail(t, red);
-  const tail = .11 + t.x, engine = tail + g.cars * PITCH;
+  // Keep the same footprint while turning. All train parts, including rods
+  // and lamps, use the rear as their origin and face the direction of travel.
+  const left = .11 + t.x, engine = g.cars * PITCH;
+  const origin = t.dir > 0 ? left : left + g.length;
   const span = Math.min(g.total, g.length + (g.cars ? 2.4 : 4.1));
-  const from = clamp(tail - (g.cars ? .26 : 1.98), 0, g.total - span);
-  const c = canvas(g, from, span, -.05, opts.steam ? 2.67 : 1.24);
-  const stack = engine + 1.405;
-  if (opts.steam) plume(t, c, stack);
-  c.line(tail + .11, 0, engine + 1.67, 0, .054, '#14121A62');
+  const rearMargin = g.cars ? .26 : 1.98;
+  const from = clamp(left - (t.dir > 0 ? rearMargin : span - g.length - rearMargin), 0, g.total - span);
+  const c = canvas(g, from, span, -.05, opts.steam ? 2.67 : 1.24, origin, t.dir);
+  if (opts.steam) plume(t, c, engine + STACK, origin);
+  c.line(.11, 0, engine + 1.67, 0, .054, '#14121A62');
   const bob = .008 * Math.sin(t.spin * 2);
   for (let i = 0; i < g.cars; i++) {
-    paintCoach(c, tail + i * PITCH, i === g.cars - 1 ? 'amber.png' : 'teal.png', t.spin * R / .113);
+    paintCoach(c, i * PITCH, i === g.cars - 1 ? 'amber.png' : 'teal.png', t.spin * R / .113);
   }
   c.sprite('engine.png', engine + ENGINE / 2, .681 + bob, ENGINE, 1);
   paintWheels(c, engine, t.spin);
@@ -247,19 +253,22 @@ function paint(t) {
   c.dot(lamp, .875 + bob, .148, '#FFCE563D');
   c.dot(lamp, .875 + bob, .081, '#FFEA8E7B');
   c.dot(lamp, .875 + bob, .038, '#FFFAD3');
-  t.engine = engine;
+  t.engineCenter = origin + t.dir * (engine + ENGINE / 2);
   c.layer.near = opts.steam && opts.hover && !paused ? 2 : 0;
   desk.layer(t.name, c.layer);
 }
 
-// Braking distance v²/2a sets the speed limit near each stop. Use signed
-// displacement for wheel rotation, including when backing down the track.
+// Braking distance v²/2a sets the speed limit near each stop.
 function step(t, dt) {
   let delta = 0;
   if (t.wait > 0) {
     t.wait -= dt;
     if (t.wait <= 0) {
+      // Existing steam stays above the old chimney position.
+      const shift = t.dir * (t.g.length - 2 * (ENGINE - STACK));
+      for (const p of t.puffs) p.dx += shift;
       t.dir *= -1;
+      t.over = false;
       t.burst = 3;
       t.gap = 0;
     }
@@ -269,7 +278,7 @@ function step(t, dt) {
     t.v = Math.min(opts.speed, t.v + accel * dt, Math.sqrt(2 * accel * left));
     delta = t.dir * Math.min(left, t.v * dt);
     t.x = clamp(t.x + delta, 0, t.g.run);
-    t.spin += delta / R;
+    t.spin += Math.abs(delta) / R;
     if (left - Math.abs(delta) < 1e-5) {
       t.v = 0;
       t.wait = t.dir > 0 ? 1.35 : .68;
@@ -387,7 +396,7 @@ desk.on('layer', e => {
     if (e.name !== t.name) continue;
     if (e.type === 'far') { t.over = false; return; }
     if (e.type !== 'near' || ![e.x, e.y].every(Number.isFinite)) return;
-    const [x, y] = point(t.g, t.engine + ENGINE / 2, .6);
+    const [x, y] = point(t.g, t.engineCenter, .6);
     const dx = e.x - x, dy = e.y - y;
     const over = Math.abs(dx * t.g.tx + dy * t.g.ty) < t.g.unit &&
       Math.abs(dx * t.g.ty - dy * t.g.tx) < .64 * t.g.unit;

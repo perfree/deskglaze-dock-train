@@ -114,7 +114,7 @@ test('window coverage, desktop default and synchronized top switch', () => {
   assert.equal(h.layers.size, 2);
 });
 
-test('braking, red stop, reverse, wheel phase and a complete return', () => {
+test('braking, red stop, wheel phase and a complete return', () => {
   const h = host({ speed: '200' });
   h.emit('space', monitor());
   const x = engine(h).x;
@@ -135,6 +135,55 @@ test('braking, red stop, reverse, wheel phase and a complete return', () => {
   }
   assert.ok(held >= 10 && reversed && returned);
   assert.ok(h.counts.get('rail0') < 10, 'static rail should not redraw each frame');
+});
+
+test('engine leads after both turns on every Dock edge, with zero, one or two coaches', () => {
+  const along = (p, i) => [p.x, p.y, -p.y, -p.x][i];
+  for (const cars of ['0', '1', '2']) {
+    const h = host({ cars, speed: '200' });
+    h.emit('space', { screens: [0, 1, 2, 3].map(i => monitor(i)) });
+    for (const dir of [1, -1, 1]) {
+      for (let i = 0; i < 90 && engine(h).dir !== dir; i++) h.run(100);
+      const before = [0, 1, 2, 3].map(i => engine(h, i));
+      const phase = sprites(h.layers.get('train0'), 'driver')[0].deg;
+      h.run(400);
+      for (let i = 0; i < 4; i++) {
+        const layer = h.layers.get('train' + i);
+        const e = engine(h, i);
+        assert.equal(e.dir, dir);
+        assert.equal(e.deg, [0, 90, 270, 180][i]);
+        assert.ok((along(e, i) - along(before[i], i)) * dir > 0, 'travels nose first');
+        let front = e;
+        for (const name of ['amber', 'teal'].slice(0, Number(cars))) {
+          const coach = sprites(layer, name)[0];
+          assert.equal(coach.dir, dir);
+          assert.ok((along(front, i) - along(coach, i)) * dir > (front.w + coach.w) / 2);
+          front = coach;
+        }
+        const wheels = sprites(layer, 'driver');
+        assert.ok(wheels.every(w => w.dir === dir && Math.abs(along(w, i) - along(e, i)) < e.w / 2));
+        if (!i) assert.ok((wheels[0].deg - phase) * dir > 0, 'wheel rotation follows motion');
+        const lamp = layer.draw.find(s => s.endsWith('#FFFAD3')).split(' ');
+        const headlight = { x: layer.x + Number(lamp[1]), y: layer.y + Number(lamp[2]) };
+        assert.ok((along(headlight, i) - along(e, i)) * dir > e.w * .35);
+        const steam = layer.draw.filter(s => s.includes('#FFFFFF')).at(-1).split(' ');
+        const puff = { x: layer.x + Number(steam[1]), y: layer.y + Number(steam[2]) };
+        assert.ok((along(puff, i) - along(e, i)) * dir > e.w * .1, 'fresh steam above chimney');
+      }
+    }
+  }
+});
+
+test('hover follows the returning engine instead of the rear coach', () => {
+  const h = host({ speed: '200', steam: '0' });
+  h.emit('space', monitor());
+  h.run(4300);
+  assert.equal(engine(h).dir, -1);
+  h.emit('set', { steam: '1' });
+  const { x, y } = engine(h);
+  h.emit('layer', { name: 'train0', type: 'near', x, y });
+  h.run(300);
+  assert.ok(puffs(h) >= 5 * 9);
 });
 
 test('speed, size, zoom clearance and very short Docks', () => {

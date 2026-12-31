@@ -52,7 +52,7 @@ export function host(settings = {}, lang = 'zh', store = {}) {
         assert.equal(p.length, kind === 'sprite' ? 9 : n + 1);
         assert.ok(p.slice(0, n).every(a => Number.isFinite(+a) && Math.abs(+a) <= 4000));
         if (kind === 'sprite') {
-          assert.ok(Number.isFinite(+p[8]) && p[2] > 0 && p[3] > 0 && p.slice(4, 7).join(' ') === '1 1 0');
+          assert.ok(Number.isFinite(+p[8]) && +p[2] !== 0 && p[3] > 0 && p.slice(4, 7).join(' ') === '1 1 0');
           assert.match(p[7], /^(engine|driver|teal|amber)\.png$/);
         } else assert.match(p[n], /^#[a-f0-9]{6}([a-f0-9]{2})?$/i);
       }
@@ -93,6 +93,6 @@ export function host(settings = {}, lang = 'zh', store = {}) {
 export function sprites(l, file) {
   return l.draw.filter(op => op.includes(' ' + file + '.png ')).map(op => {
     const [, x, y, w, h, , , , , deg] = op.split(' ').map(Number);
-    return { x: l.x + x + w / 2, y: l.y + y + h / 2, w, h, deg };
+    return { x: l.x + x + Math.abs(w) / 2, y: l.y + y + h / 2, w: Math.abs(w), h, dir: Math.sign(w), deg };
   });
 }
